@@ -464,10 +464,18 @@
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
               <span>In trực tiếp A4 / Lưu PDF</span>
             </button>
-            <button id="btnExportPng" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left font-medium hover:bg-teal-50 dark:hover:bg-teal-950/40 text-teal-700 dark:text-teal-300 transition">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-              <span>Xuất ảnh PNG sắc nét (2x)</span>
-            </button>
+            <div class="rounded-lg bg-teal-50/60 dark:bg-teal-950/30 p-1 space-y-1">
+              <button id="btnExportPng" class="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md text-left font-semibold hover:bg-teal-100/70 dark:hover:bg-teal-950/60 text-teal-700 dark:text-teal-300 transition">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                <span id="btnExportPngLabel">Xuất ảnh PNG Siêu nét (8x)</span>
+              </button>
+              <div class="grid grid-cols-4 gap-1 px-1 pb-0.5">
+                <button type="button" data-png-scale="4" class="png-scale-btn py-0.5 rounded text-[10px] font-bold bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition">4x</button>
+                <button type="button" data-png-scale="6" class="png-scale-btn py-0.5 rounded text-[10px] font-bold bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition">6x</button>
+                <button type="button" data-png-scale="8" class="png-scale-btn py-0.5 rounded text-[10px] font-bold bg-teal-600 text-white border border-teal-600 transition">8x</button>
+                <button type="button" data-png-scale="10" class="png-scale-btn py-0.5 rounded text-[10px] font-bold bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition">10x</button>
+              </div>
+            </div>
             <button id="btnExportPptx" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left font-semibold hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400 transition">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
               <span>Xuất PowerPoint (.pptx)</span>
@@ -3840,11 +3848,15 @@
         img.src = url;
       });
     }
-    function svgToImg(svgStr) {
-      let safeSvg = svgStr;
-      if (safeSvg.includes('<svg') && !/\bwidth=/.test(safeSvg)) {
-        safeSvg = safeSvg.replace('<svg', '<svg width="128" height="128"');
-      }
+    function svgToImg(svgStr, targetW = 512, targetH = 512) {
+      const wPx = Math.max(32, Math.round(targetW));
+      const hPx = Math.max(32, Math.round(targetH));
+      const safeSvg = svgStr.replace(/<svg\b([^>]*)>/i, (full, attrs) => {
+        const clean = attrs
+          .replace(/\s+width="[^"]*"/gi, '')
+          .replace(/\s+height="[^"]*"/gi, '');
+        return `<svg${clean} width="${wPx}" height="${hPx}">`;
+      });
       return loadImageUrl('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(safeSvg));
     }
 
@@ -3858,12 +3870,17 @@
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
       return c.toDataURL('image/png');
     }
-    async function svgToPngData(svgStr, w, h, scale = 3, flipH = false, flipV = false) {
-      const img = await svgToImg(svgStr);
+
+    async function svgToPngData(svgStr, w, h, scale = 4, flipH = false, flipV = false) {
+      const tw = Math.max(1, Math.round(w * scale));
+      const th = Math.max(1, Math.round(h * scale));
+      const img = await svgToImg(svgStr, tw, th);
       const c = document.createElement('canvas');
-      c.width = Math.max(1, Math.round(w * scale));
-      c.height = Math.max(1, Math.round(h * scale));
+      c.width = tw;
+      c.height = th;
       const ctx = c.getContext('2d');
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.save();
       ctx.translate(flipH ? c.width : 0, flipV ? c.height : 0);
       ctx.scale(flipH ? -1 : 1, flipV ? -1 : 1);
@@ -3893,12 +3910,19 @@
     }
 
     async function renderPageToCanvas(page, scale = 2) {
+      syncAllLiveLinks(page);
+      if (document.fonts && document.fonts.ready) {
+        try { await document.fonts.ready; } catch (e) {}
+      }
       const { w: pw, h: ph } = getPageDims(page);
       const canvas = document.createElement('canvas');
-      canvas.width = pw * scale;
-      canvas.height = ph * scale;
+      canvas.width = Math.round(pw * scale);
+      canvas.height = Math.round(ph * scale);
       const ctx = canvas.getContext('2d');
       ctx.scale(scale, scale);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.lineJoin = 'round';
 
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, pw, ph);
@@ -3978,8 +4002,8 @@
           const lineH = Math.round(fSize * 1.28);
 
           if (hasIcon) {
-            const img = await svgToImg(SVG_ICONS[el.iconId].svg);
             const sz = isRow ? Math.min(36, el.h - 24) : Math.min(46, el.h - 46);
+            const img = await svgToImg(SVG_ICONS[el.iconId].svg, sz * scale, sz * scale);
             const ix = isRow ? el.x + 16 : el.x + (el.w - sz) / 2;
             const iy = isRow ? el.y + (el.h - sz) / 2 : el.y + 14;
             ctx.save();
@@ -4030,14 +4054,14 @@
             ctx.fillText(p, sx + 22, cy);
           });
         } else if (el.type === 'icon' && SVG_ICONS[el.iconId]) {
-          const img = await svgToImg(SVG_ICONS[el.iconId].svg);
+          const img = await svgToImg(SVG_ICONS[el.iconId].svg, el.w * scale, el.h * scale);
           ctx.translate(cx, cy);
           ctx.scale(el.flipH ? -1 : 1, el.flipV ? -1 : 1);
           ctx.drawImage(img, -el.w / 2, -el.h / 2, el.w, el.h);
 		  } else if (el.type === 'measure') {
           const svgStr = buildMeasureSvg(el);
           if (svgStr) {
-            const img = await svgToImg(svgStr);
+            const img = await svgToImg(svgStr, el.w * scale, el.h * scale);
             ctx.drawImage(img, el.x, el.y, el.w, el.h);
           }
           const label = getMeasureText(el);
@@ -4061,7 +4085,7 @@
         } else if (el.type === 'arrow') {
           const svgStr = buildArrowSvg(el);
           if (svgStr) {
-            const img = await svgToImg(svgStr);
+            const img = await svgToImg(svgStr, el.w * scale, el.h * scale);
             ctx.save();
             ctx.translate(cx, cy);
             ctx.scale(el.flipH ? -1 : 1, el.flipV ? -1 : 1);
@@ -4096,20 +4120,116 @@
       return canvas;
     }
 
-    // Export PNG (Active Page)
-    document.getElementById('btnExportPng').addEventListener('click', async () => {
-      showToast('Đang xuất ảnh PNG 2x...');
-      const canvas = await renderPageToCanvas(getActivePage(), 2);
-      const a = document.createElement('a');
-      a.download = 'so-do-pccc-benh-vien.png';
-      a.href = canvas.toDataURL('image/png');
-      a.click();
-      showToast('Đã xuất ảnh PNG thành công!');
+    let pngExportScale = 8; // Mặc định 8x (~768 DPI trên khổ A4)
+
+    // Chuyển nhanh độ nét 4x / 6x / 8x / 10x mà không đóng menu Xuất bản
+    document.querySelectorAll('.png-scale-btn').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        pngExportScale = Number(btn.dataset.pngScale) || 8;
+        document.querySelectorAll('.png-scale-btn').forEach(b => {
+          const active = Number(b.dataset.pngScale) === pngExportScale;
+          b.className = `png-scale-btn py-0.5 rounded text-[10px] font-bold border transition ${
+            active
+              ? 'bg-teal-600 text-white border-teal-600'
+              : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-teal-400'
+          }`;
+        });
+        const lbl = document.getElementById('btnExportPngLabel');
+        if (lbl) lbl.textContent = `Xuất ảnh PNG Siêu nét (${pngExportScale}x)`;
+      });
     });
 
-    // Print Multi-page (Tự khớp khổ A5/A4/A3/A2 & chiều Ngang/Dọc từng trang)
+    // Giới hạn kép theo cạnh dài (14.000px) & tổng số pixel (115MP):
+    // - A4/A5 chạy trọn 10x (~960 DPI)
+    // - A3 chạy trọn 8x (~768 DPI), A2 tự hạ an toàn ~5.6x (~540 DPI) để không bị ảnh trắng
+    function getSafeExportScale(page, desiredScale = 8, maxEdgePx = 14000, maxAreaPx = 115000000) {
+      const { w, h } = getPageDims(page);
+      const byEdge = maxEdgePx / Math.max(w, h);
+      const byArea = Math.sqrt(maxAreaPx / (w * h));
+      return Math.max(2, Math.min(desiredScale, byEdge, byArea));
+    }
+
+    // Gắn thông tin mật độ điểm ảnh (pHYs chunk) vào file PNG để in màu đúng kích thước thực (mm)
+    function crc32Bytes(bytes) {
+      let crc = 0xffffffff;
+      for (let i = 0; i < bytes.length; i++) {
+        crc ^= bytes[i];
+        for (let j = 0; j < 8; j++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+      }
+      return (crc ^ 0xffffffff) >>> 0;
+    }
+
+    async function injectPngPrintDpi(blob, pxW, pxH, mmW, mmH) {
+      const buf = new Uint8Array(await blob.arrayBuffer());
+      if (buf.length < 33) return blob;
+      const ppmX = Math.round((pxW / mmW) * 1000);
+      const ppmY = Math.round((pxH / mmH) * 1000);
+
+      const chunk = new Uint8Array(21);
+      const view = new DataView(chunk.buffer);
+      view.setUint32(0, 9, false);        // Độ dài data = 9 byte
+      chunk.set([112, 72, 89, 115], 4);   // 'pHYs'
+      view.setUint32(8, ppmX, false);     // pixels/mét trục X
+      view.setUint32(12, ppmY, false);    // pixels/mét trục Y
+      chunk[16] = 1;                      // đơn vị: mét
+      view.setUint32(17, crc32Bytes(chunk.subarray(4, 17)), false);
+
+      const out = new Uint8Array(buf.length + 21);
+      out.set(buf.subarray(0, 33), 0);    // Header PNG + IHDR
+      out.set(chunk, 33);                 // Chèn pHYs ngay sau IHDR
+      out.set(buf.subarray(33), 54);      // Phần dữ liệu ảnh còn lại
+      return new Blob([out], { type: 'image/png' });
+    }
+
+    // Export PNG Siêu nét (tùy chọn 4x / 6x / 8x / 10x — tự động thử hạ bậc nếu thiếu RAM)
+    document.getElementById('btnExportPng').addEventListener('click', async () => {
+      const btn = document.getElementById('btnExportPng');
+      btn.disabled = true;
+      try {
+        const page = getActivePage();
+        const d = getPageDims(page);
+        const targetScale = getSafeExportScale(page, pngExportScale);
+        const estDpi = Math.round((d.w * targetScale) / (d.wMm / 25.4));
+
+        showToast(`Đang kết xuất PNG ${targetScale.toFixed(1).replace(/\.0$/, '')}x (${Math.round(d.w * targetScale)}×${Math.round(d.h * targetScale)}px · ${estDpi} DPI)...`);
+        // Nhường 1 nhịp để trình duyệt kịp hiện thông báo trước khi nén ảnh lớn
+        await new Promise(r => setTimeout(r, 40));
+
+        const tryScales = [...new Set([targetScale, Math.min(targetScale, 6), Math.min(targetScale, 4), 2])];
+        let canvas = null, rawBlob = null, usedScale = targetScale;
+
+        for (const sc of tryScales) {
+          usedScale = sc;
+          canvas = await renderPageToCanvas(page, sc);
+          rawBlob = await new Promise(res => canvas.toBlob(b => res(b), 'image/png'));
+          if (rawBlob) break;
+        }
+        if (!rawBlob) throw new Error('Ảnh quá lớn vượt giới hạn bộ nhớ trình duyệt');
+
+        const realDpi = Math.round(canvas.width / (d.wMm / 25.4));
+        const printBlob = await injectPngPrintDpi(rawBlob, canvas.width, canvas.height, d.wMm, d.hMm);
+
+        const url = URL.createObjectURL(printBlob);
+        const a = document.createElement('a');
+        a.download = `so-do-pccc-${d.name}-${d.orientation === 'portrait' ? 'doc' : 'ngang'}-${Math.round(usedScale)}x-${realDpi}dpi.png`;
+        a.href = url;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+
+        const mb = (printBlob.size / (1024 * 1024)).toFixed(1);
+        showToast(`Đã tải PNG ${usedScale.toFixed(1).replace(/\.0$/, '')}x (${canvas.width}×${canvas.height}px · ${realDpi} DPI · ${mb} MB)!`);
+      } catch (err) {
+        console.error(err);
+        showToast('Lỗi xuất ảnh PNG: ' + (err?.message || err));
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // Print Multi-page chuẩn 300 DPI (tự khớp khổ A5/A4/A3/A2 & chiều Ngang/Dọc từng trang)
     document.getElementById('btnPrint').addEventListener('click', async () => {
-      showToast('Đang chuẩn bị bản in theo đúng khổ giấy...');
+      showToast('Đang tạo bản in màu 300 DPI theo đúng khổ giấy...');
       const printArea = document.getElementById('printArea');
       printArea.innerHTML = '';
 
@@ -4119,9 +4239,10 @@
       for (let i = 0; i < project.pages.length; i++) {
         const page = project.pages[i];
         const d = getPageDims(page);
+        const printScale = getSafeExportScale(page, 3.125, 5500); // ~300 DPI
         cssRules += ` @page p_idx_${i} { size: ${d.wMm}mm ${d.hMm}mm; margin: 0; } .print-page-${i} { page: p_idx_${i}; width: ${d.wMm}mm; height: ${d.hMm}mm; }`;
 
-        const canvas = await renderPageToCanvas(page, 2);
+        const canvas = await renderPageToCanvas(page, printScale);
         const div = document.createElement('div');
         div.className = `print-page print-page-${i}`;
         div.style.width = d.wMm + 'mm';
@@ -4141,7 +4262,7 @@
       }
       dynStyle.textContent = cssRules;
 
-      setTimeout(() => window.print(), 250);
+      setTimeout(() => window.print(), 300);
     });
 
     function loadPptxFallback() {
