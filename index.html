@@ -3899,14 +3899,62 @@
       ctx.closePath();
     }
 
-    function drawMultilineText(ctx, text, x, y, lineH, align = 'center', vAlign = 'middle') {
-      const lines = String(text || '').split('\n');
+    function wrapCanvasLines(ctx, text, maxWidth, hardMaxWidth = maxWidth) {
+      const raw = String(text || '');
+      if (!raw.trim()) return [];
+      const limit = Math.max(16, maxWidth || 9999);
+      const hardLimit = Math.max(limit, hardMaxWidth || limit);
+      const out = [];
+
+      raw.split('\n').forEach(para => {
+        const trimmed = para.trim();
+        if (!trimmed) { out.push(''); return; }
+        const words = trimmed.split(/\s+/);
+        let cur = '';
+
+        for (const word of words) {
+          const test = cur ? (cur + ' ' + word) : word;
+          if (ctx.measureText(test).width <= limit) {
+            cur = test;
+          } else {
+            if (cur) out.push(cur);
+            // Chỉ tách ký tự nếu 1 từ đơn dài vượt quá toàn bộ bề rộng ô
+            if (ctx.measureText(word).width > hardLimit) {
+              let piece = '';
+              for (const ch of word) {
+                if (piece && ctx.measureText(piece + ch).width > hardLimit) {
+                  out.push(piece);
+                  piece = ch;
+                } else {
+                  piece += ch;
+                }
+              }
+              cur = piece;
+            } else {
+              cur = word;
+            }
+          }
+        }
+        if (cur) out.push(cur);
+      });
+      return out;
+    }
+
+    function drawWrappedLines(ctx, lines, x, y, lineH, align = 'center', vAlign = 'middle') {
+      if (!lines.length) return;
       ctx.textAlign = align;
       ctx.textBaseline = 'middle';
       let startY = y;
       if (vAlign === 'middle') startY = y - ((lines.length - 1) * lineH) / 2;
       else if (vAlign === 'top') startY = y + lineH / 2;
       lines.forEach((line, i) => ctx.fillText(line, x, startY + i * lineH));
+    }
+
+    function drawMultilineText(ctx, text, x, y, lineH, align = 'center', vAlign = 'middle', maxWidth = Infinity) {
+      const lines = Number.isFinite(maxWidth)
+        ? wrapCanvasLines(ctx, text, maxWidth, maxWidth)
+        : String(text || '').split('\n');
+      drawWrappedLines(ctx, lines, x, y, lineH, align, vAlign);
     }
 
     async function renderPageToCanvas(page, scale = 2) {
@@ -3982,54 +4030,110 @@
         }
 
         if (el.type === 'box' || el.type === 'zone' || el.type === 'badge') {
+          const sw = el.strokeWidth ?? 2;
+          const inset = sw > 0 ? sw / 2 : 0;
           const rad = el.type === 'badge' ? el.w / 2 : (el.radius ?? 10);
-          roundRectPath(ctx, el.x, el.y, el.w, el.h, rad);
+          roundRectPath(
+            ctx,
+            el.x + inset,
+            el.y + inset,
+            Math.max(1, el.w - sw),
+            Math.max(1, el.h - sw),
+            Math.max(0, rad - inset)
+          );
           ctx.fillStyle = bwMode ? '#FFFFFF' : (el.fill || '#FFFFFF');
           ctx.fill();
-          if ((el.strokeWidth ?? 2) > 0) {
-            ctx.lineWidth = el.strokeWidth ?? 2;
+          if (sw > 0) {
+            ctx.lineWidth = sw;
             ctx.strokeStyle = bwMode ? '#0F172A' : (el.stroke || '#1E293B');
             if (el.strokeStyle === 'dashed') ctx.setLineDash([6, 4]);
             ctx.stroke();
             ctx.setLineDash([]);
           }
 
-          const hasIcon = el.iconId && SVG_ICONS[el.iconId];
-          const isRow = el.h < 90 && hasIcon;
+          const hasIcon = Boolean(el.iconId && SVG_ICONS[el.iconId]);
+          const isRow = el.type !== 'zone' && el.h < 90 && hasIcon;
+          const padX = el.type === 'badge' ? 0 : (el.type === 'zone' ? 14 : 10);
+          const padY = el.type === 'badge' ? 0 : (el.type === 'zone' ? 10 : 8);
+          const innerW = Math.max(12, el.w - sw * 2 - padX * 2);
+          const innerH = Math.max(12, el.h - sw * 2 - padY * 2);
           const tCol = bwMode ? '#0F172A' : (el.textColor || '#111827');
           const fSize = el.fontSize || 17;
           const tAlign = el.textAlign || (el.type === 'zone' ? 'left' : 'center');
-          const lineH = Math.round(fSize * 1.28);
+          const lineH = fSize * 1.25;
+
+          ctx.fillStyle = tCol;
+          ctx.font = `${el.bold === false ? '500' : '700'} ${fSize}px "Be Vietnam Pro", Inter, sans-serif`;
 
           if (hasIcon) {
-            const sz = isRow ? Math.min(36, el.h - 24) : Math.min(46, el.h - 46);
+            const sz = Math.max(12, isRow ? Math.min(36, el.h - 24) : Math.min(46, el.h - 46));
             const img = await svgToImg(SVG_ICONS[el.iconId].svg, sz * scale, sz * scale);
-            const ix = isRow ? el.x + 16 : el.x + (el.w - sz) / 2;
-            const iy = isRow ? el.y + (el.h - sz) / 2 : el.y + 14;
-            ctx.save();
-            ctx.translate(ix + sz / 2, iy + sz / 2);
-            ctx.scale(el.flipH ? -1 : 1, el.flipV ? -1 : 1);
-            ctx.drawImage(img, -sz / 2, -sz / 2, sz, sz);
-            ctx.restore();
+            const gap = el.h < 90 ? 10 : 6;
 
-            ctx.fillStyle = tCol;
-            ctx.font = `${el.bold === false ? '500' : '700'} ${fSize}px "Be Vietnam Pro", sans-serif`;
-            const tx = isRow ? ix + sz + 10 : (tAlign === 'left' ? el.x + 12 : (tAlign === 'right' ? el.x + el.w - 12 : cx));
-            const ty = isRow ? cy : (el.y + iy - el.y + sz + (el.y + el.h - (iy + sz)) / 2);
-            drawMultilineText(ctx, el.text || '', tx, ty, lineH, isRow ? 'left' : tAlign, 'middle');
+            if (isRow) {
+              // Bố cục ngang (flex-direction: row; justify-content: center; align-items: center)
+              const maxTextW = Math.max(16, innerW - sz - gap);
+              const lines = wrapCanvasLines(ctx, el.text || '', maxTextW, Math.max(maxTextW, innerW - sz - 4));
+              const textBlockW = lines.length ? Math.max(...lines.map(l => ctx.measureText(l).width)) : 0;
+              const actualGap = lines.length ? Math.max(4, Math.min(gap, innerW - sz - textBlockW)) : 0;
+              const totalW = sz + (lines.length ? actualGap + textBlockW : 0);
+              const startX = cx - totalW / 2;
+              const ix = startX;
+              const iy = cy - sz / 2;
+
+              ctx.save();
+              ctx.translate(ix + sz / 2, iy + sz / 2);
+              ctx.scale(el.flipH ? -1 : 1, el.flipV ? -1 : 1);
+              ctx.drawImage(img, -sz / 2, -sz / 2, sz, sz);
+              ctx.restore();
+
+              if (lines.length) {
+                const textLeft = startX + sz + actualGap;
+                const tx = tAlign === 'left'
+                  ? textLeft
+                  : (tAlign === 'right' ? textLeft + textBlockW : textLeft + textBlockW / 2);
+                drawWrappedLines(ctx, lines, tx, cy, lineH, tAlign, 'middle');
+              }
+            } else {
+              // Bố cục dọc (flex-direction: column; justify-content: center; align-items: center)
+              const lines = wrapCanvasLines(ctx, el.text || '', innerW, innerW);
+              const textBlockH = lines.length * lineH;
+              const actualGap = lines.length ? Math.max(2, Math.min(gap, innerH - sz - textBlockH)) : 0;
+              const totalH = sz + (lines.length ? actualGap + textBlockH : 0);
+              const startY = el.type === 'zone' ? (el.y + sw + padY) : (cy - totalH / 2);
+              const ix = el.type === 'zone' ? (el.x + sw + padX) : (cx - sz / 2);
+              const iy = startY;
+
+              ctx.save();
+              ctx.translate(ix + sz / 2, iy + sz / 2);
+              ctx.scale(el.flipH ? -1 : 1, el.flipV ? -1 : 1);
+              ctx.drawImage(img, -sz / 2, -sz / 2, sz, sz);
+              ctx.restore();
+
+              if (lines.length) {
+                const tx = tAlign === 'left'
+                  ? (el.x + sw + padX)
+                  : (tAlign === 'right' ? (el.x + el.w - sw - padX) : cx);
+                const ty = startY + sz + actualGap + textBlockH / 2;
+                drawWrappedLines(ctx, lines, tx, ty, lineH, tAlign, 'middle');
+              }
+            }
           } else {
-            ctx.fillStyle = tCol;
-            ctx.font = `${el.bold === false ? '500' : '700'} ${fSize}px "Be Vietnam Pro", sans-serif`;
-            const tx = tAlign === 'left' ? el.x + 14 : (tAlign === 'right' ? el.x + el.w - 14 : cx);
-            drawMultilineText(ctx, el.text || '', tx, el.type === 'zone' ? el.y + 12 : cy, lineH, tAlign, el.type === 'zone' ? 'top' : 'middle');
+            const lines = wrapCanvasLines(ctx, el.text || '', innerW, innerW);
+            const tx = tAlign === 'left'
+              ? (el.x + sw + padX)
+              : (tAlign === 'right' ? (el.x + el.w - sw - padX) : cx);
+            const ty = el.type === 'zone' ? (el.y + sw + padY) : cy;
+            drawWrappedLines(ctx, lines, tx, ty, lineH, tAlign, el.type === 'zone' ? 'top' : 'middle');
           }
         } else if (el.type === 'text') {
           const fSize = el.fontSize || 18;
           const tAlign = el.textAlign || 'center';
           ctx.fillStyle = bwMode ? '#0F172A' : (el.textColor || '#0F172A');
-          ctx.font = `${el.bold === false ? '500' : '800'} ${fSize}px "Be Vietnam Pro", sans-serif`;
-          const tx = tAlign === 'left' ? el.x + 6 : (tAlign === 'right' ? el.x + el.w - 6 : cx);
-          drawMultilineText(ctx, el.text || '', tx, cy, Math.round(fSize * 1.25), tAlign, 'middle');
+          ctx.font = `${el.bold === false ? '500' : '800'} ${fSize}px "Be Vietnam Pro", Inter, sans-serif`;
+          const tx = tAlign === 'left' ? el.x + 4 : (tAlign === 'right' ? el.x + el.w - 4 : cx);
+          const lines = wrapCanvasLines(ctx, el.text || '', Math.max(16, el.w - 8), Math.max(16, el.w - 8));
+          drawWrappedLines(ctx, lines, tx, cy, fSize * 1.25, tAlign, 'middle');
         } else if (el.type === 'divider') {
           ctx.fillStyle = bwMode ? '#0F172A' : (el.stroke || '#E2E8F0');
           ctx.fillRect(el.x, el.y, el.w, el.h);
